@@ -1,0 +1,381 @@
+﻿using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Windows.Forms;
+
+namespace FIA01_Pallet
+{
+    public partial class Form1 : Form
+    {
+        private readonly StringBuilder _scanBuffer = new StringBuilder(64);
+        private DateTime _lastKeyTime = DateTime.MinValue;
+        private readonly HashSet<string> _boxSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        private const int SCAN_DEBOUNCE_MS = 350;
+        private string _lastAcceptedCode = null;
+        private DateTime _lastAcceptedAt = DateTime.MinValue;
+        private const int REPORT_DUP_DAYS = 7;  // 檢查近x天報表箱號去重
+
+        public Form1()
+        {
+            InitializeComponent();
+
+            this.KeyPreview = true;
+            this.KeyPress += Form1_KeyPress;
+
+            timer1.Interval = 1000;
+            timer1.Tick += timer1_Tick;
+            timer1.Start();
+
+            btnSave.Click += btnSave_Click;
+            btnClear.Click += btnClear_Click;
+            txtPalletSN.KeyDown += txtPalletSN_KeyDown;
+
+            dataGridView1.ReadOnly = true;
+            dataGridView1.AllowUserToAddRows = false;
+            dataGridView1.EditMode = DataGridViewEditMode.EditProgrammatically;
+            dataGridView1.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+            dataGridView1.MultiSelect = false;
+
+            txtScanNum.ReadOnly = true;
+            txtScanNum.Text = "0";
+        }
+
+        #region 計時器顯示時間
+        private void timer1_Tick(object sender, EventArgs e)
+        {
+            lblRealTime.Text = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+        }
+        #endregion
+
+        #region 棧板序號輸入後按 Enter 驗證
+        private void txtPalletSN_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Enter)
+            {
+                var pallet = txtPalletSN.Text.Trim();
+                if (!ValidateCartonOrPalletSN(pallet, out string err))
+                {
+                    MessageBox.Show($"棧板序號格式錯誤：{err}", "Validate", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    txtPalletSN.Focus();
+                    txtPalletSN.SelectAll();
+                    return;
+                }
+
+                // 僅驗證格式（不做日期限制），且：鎖定棧板欄位、清空掃碼緩衝、把焦點固定在 DGV 等待箱號
+                SetPalletLocked(true);        // 鎖定棧板號欄位
+                _scanBuffer.Clear();
+                dataGridView1.Focus();        // 焦點固定在 DGV（之後掃碼都由 KeyPreview 截取）
+                e.Handled = true;
+            }
+        }
+        #endregion
+
+        #region 條碼槍鍵盤楔入攔截
+        private void Form1_KeyPress(object sender, KeyPressEventArgs e)
+        {
+            if (_lastKeyTime != DateTime.MinValue && (DateTime.Now - _lastKeyTime).TotalMilliseconds > 800)
+                _scanBuffer.Clear();
+            _lastKeyTime = DateTime.Now;
+
+            if (e.KeyChar == (char)Keys.Enter)
+            {
+                if (txtPalletSN.Focused) { _scanBuffer.Clear(); return; }
+
+                var code = _scanBuffer.ToString().Trim();
+                _scanBuffer.Clear();
+                if (string.IsNullOrWhiteSpace(code)) return;
+
+                var pallet = txtPalletSN.Text.Trim();
+                if (!ValidateCartonOrPalletSN(pallet, out string perr))
+                {
+                    MessageBox.Show($"請先輸入正確棧板序號：{perr}", "Validate", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    txtPalletSN.Focus();
+                    txtPalletSN.SelectAll();
+                    return;
+                }
+
+                if (code.Equals(pallet, StringComparison.OrdinalIgnoreCase))
+                    return;
+
+                // 除顫抖（僅針對最近一次入列的相同碼）
+                if (!string.IsNullOrEmpty(_lastAcceptedCode) &&
+                    code.Equals(_lastAcceptedCode, StringComparison.OrdinalIgnoreCase) &&
+                    (DateTime.Now - _lastAcceptedAt).TotalMilliseconds <= SCAN_DEBOUNCE_MS)
+                {
+                    return;
+                }
+
+                // 格式驗證（箱號）
+                if (!ValidateCartonOrPalletSN(code, out string cerr))
+                {
+                    MessageBox.Show($"箱號格式錯誤：{cerr}", "Validate", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+
+                // 僅箱號檢查 ±5 天
+                if (TryParseCartonDate(code, out DateTime cartonDate, out string derr))
+                {
+                    var days = (DateTime.Today - cartonDate.Date).TotalDays;
+                    if (Math.Abs(days) > 5)
+                    {
+                        MessageBox.Show($"箱號超過允許天數（±5 天）：{cartonDate:yyyy-MM-dd}", "Validate", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return;
+                    }
+                }
+
+                // 近 x 天報表去重
+                if (ExistsInRecentReports(code, REPORT_DUP_DAYS, out string foundDate, out string foundFile))
+                {
+                    MessageBox.Show(
+                        $"此箱號已存在報表中：{foundDate}（檔案：{foundFile}）。",
+                        "Duplicate in Reports",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                    return;
+                }
+
+                // 整場次去重：已掃過則靜默忽略
+                if (_boxSet.Contains(code))
+                    return;
+
+                dataGridView1.Rows.Add(pallet, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"), code);
+                _boxSet.Add(code);
+
+                txtScanNum.Text = dataGridView1.Rows.Count.ToString();
+                _lastAcceptedCode = code;
+                _lastAcceptedAt = DateTime.Now;
+                return;
+            }
+
+            if (!char.IsControl(e.KeyChar))
+                _scanBuffer.Append(e.KeyChar);
+        }
+        #endregion
+
+        #region 清除
+        private void btnClear_Click(object sender, EventArgs e)
+        {
+            ClearAllFields();
+        }
+
+        private void ClearAllFields()
+        {
+            txtPalletSN.Clear();
+            txtScanNum.Text = "0";
+            dataGridView1.Rows.Clear();
+            _boxSet.Clear();
+            _scanBuffer.Clear();
+            _lastAcceptedCode = null;
+            _lastAcceptedAt = DateTime.MinValue;
+
+            SetPalletLocked(false);   // 解除鎖定
+            txtPalletSN.Focus();
+        }
+        #endregion
+
+        #region 儲存 CSV（同日合併、避免重複標題）
+        private void btnSave_Click(object sender, EventArgs e)
+        {
+            if (dataGridView1.Rows.Count == 0)
+            {
+                MessageBox.Show("無資料可儲存。", "Save", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            string baseDir = Path.Combine(Application.StartupPath, "report");
+            Directory.CreateDirectory(baseDir);
+            string file = Path.Combine(baseDir, DateTime.Now.ToString("yyyyMMdd") + ".csv");
+
+            try
+            {
+                bool writeHeader = !File.Exists(file) || new FileInfo(file).Length == 0;
+
+                using (var sw = new StreamWriter(file, append: true, Encoding.UTF8))
+                {
+                    if (writeHeader)
+                        sw.WriteLine("PalletSN,Timestamp,LabelSN");
+
+                    foreach (DataGridViewRow row in dataGridView1.Rows)
+                    {
+                        if (row.IsNewRow) continue;
+                        string pallet = Convert.ToString(row.Cells[0].Value)?.Trim() ?? "";
+                        string ts = Convert.ToString(row.Cells[1].Value)?.Trim() ?? "";
+                        string label = Convert.ToString(row.Cells[2].Value)?.Trim() ?? "";
+                        sw.WriteLine($"{pallet},{ts},{label}");
+                    }
+                }
+
+                MessageBox.Show($"儲存完成：{file}", "Save", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                ClearAllFields();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"儲存失敗：{ex.Message}", "Save", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+        #endregion
+        // 鎖定/解鎖 棧板序號輸入欄
+        private void SetPalletLocked(bool locked)
+        {
+            txtPalletSN.ReadOnly = locked;    // 鎖定內容
+            txtPalletSN.TabStop = !locked;   // 鎖定時不參與 Tab order                                             
+        }
+        #region 規則驗證與日期解析
+        private bool ValidateCartonOrPalletSN(string sn, out string error)
+        {
+            error = "";
+            if (string.IsNullOrWhiteSpace(sn))
+            {
+                error = "空字串";
+                return false;
+            }
+
+            sn = sn.Trim();
+            if (sn.Length != 10)
+            {
+                error = "長度須為 10 碼";
+                return false;
+            }
+
+            if (!sn.StartsWith("SE", StringComparison.OrdinalIgnoreCase))
+            {
+                error = "必須以 SE 開頭";
+                return false;
+            }
+
+            string yy = sn.Substring(2, 2);
+            if (!int.TryParse(yy, out int _))
+            {
+                error = "年份格式錯誤（YY）";
+                return false;
+            }
+
+            char mc = sn[4];
+            if (!((mc >= '1' && mc <= '9') || mc == 'A' || mc == 'B' || mc == 'C'))
+            {
+                error = "月份碼須為 1-9 或 A/B/C";
+                return false;
+            }
+
+            string dd = sn.Substring(5, 2);
+            if (!int.TryParse(dd, out int day) || day < 1 || day > 31)
+            {
+                error = "日期格式錯誤（DD）";
+                return false;
+            }
+
+            string tail = sn.Substring(7, 3);
+            foreach (char c in tail)
+            {
+                if (!char.IsDigit(c) && !(c >= 'A' && c <= 'Z'))
+                {
+                    error = "流水號須為 0-9 或 A-Z";
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private bool TryParseCartonDate(string sn, out DateTime date, out string error)
+        {
+            date = DateTime.MinValue;
+            error = "";
+            if (!ValidateCartonOrPalletSN(sn, out error))
+                return false;
+
+            int year = 2000 + int.Parse(sn.Substring(2, 2));
+            char mcode = sn[4];
+            int month = (mcode >= '1' && mcode <= '9') ? (mcode - '0')
+                        : (mcode == 'A' ? 10 : (mcode == 'B' ? 11 : 12));
+            int day = int.Parse(sn.Substring(5, 2));
+
+            try
+            {
+                date = new DateTime(year, month, day);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = "日期無效：" + ex.Message;
+                return false;
+            }
+        }
+        #endregion
+
+        #region 近 x 天報表箱號重覆檢查
+        /// <summary>
+        /// 檢查 report 目錄下，近 days 天的 yyyymmdd.csv 是否存在相同 LabelSN。
+        /// 檔案格式：PalletSN,Timestamp,LabelSN（標題列可能存在）
+        /// </summary>
+        private bool ExistsInRecentReports(string labelSn, int days, out string foundDate, out string foundFile)
+        {
+            foundDate = "";
+            foundFile = "";
+
+            try
+            {
+                string baseDir = Path.Combine(Application.StartupPath, "report");
+                if (!Directory.Exists(baseDir)) return false;
+
+                DateTime today = DateTime.Today;
+                DateTime startDate = today.AddDays(-Math.Abs(days)); // 包含 today
+
+                // 依檔名 yyyymmdd.csv 篩選日期區間（若檔名不符格式，略過）
+                var files = Directory.EnumerateFiles(baseDir, "*.csv", SearchOption.TopDirectoryOnly)
+                                     .Where(p =>
+                                     {
+                                         string name = Path.GetFileNameWithoutExtension(p);
+                                         if (name.Length != 8) return false;
+                                         if (!DateTime.TryParseExact(name, "yyyyMMdd",
+                                                System.Globalization.CultureInfo.InvariantCulture,
+                                                System.Globalization.DateTimeStyles.None,
+                                                out DateTime fileDate)) return false;
+                                         return fileDate >= startDate && fileDate <= today;
+                                     })
+                                     .OrderByDescending(p => p);
+
+                foreach (var file in files)
+                {
+                    var lines = File.ReadAllLines(file, Encoding.UTF8);
+                    for (int i = 0; i < lines.Length; i++)
+                    {
+                        var line = lines[i].Trim();
+                        if (string.IsNullOrEmpty(line)) continue;
+
+                        // 略過標題
+                        if (i == 0 && line.StartsWith("PalletSN", StringComparison.OrdinalIgnoreCase))
+                            continue;
+
+                        // 以逗號分隔（本案欄位不含逗號）
+                        var parts = line.Split(',');
+                        if (parts.Length < 3) continue;
+
+                        string label = parts[2].Trim();
+                        if (label.Equals(labelSn, StringComparison.OrdinalIgnoreCase))
+                        {
+                            foundFile = Path.GetFileName(file);
+                            string datePart = Path.GetFileNameWithoutExtension(file);
+                            foundDate = DateTime.TryParseExact(datePart, "yyyyMMdd",
+                                System.Globalization.CultureInfo.InvariantCulture,
+                                System.Globalization.DateTimeStyles.None, out var d)
+                                ? d.ToString("yyyy-MM-dd")
+                                : datePart;
+                            return true;
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // 任何 I/O 例外不阻斷流程，視為未找到
+            }
+
+            return false;
+        }
+        #endregion
+    }
+}
