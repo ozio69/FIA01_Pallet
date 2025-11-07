@@ -37,13 +37,13 @@
             this.timer1 = new System.Windows.Forms.Timer(this.components);
             this.lblRealTime = new System.Windows.Forms.Label();
             this.dataGridView1 = new System.Windows.Forms.DataGridView();
+            this._dgvPallet = new System.Windows.Forms.DataGridViewTextBoxColumn();
+            this._dgvTime = new System.Windows.Forms.DataGridViewTextBoxColumn();
+            this._dgvBoxSN = new System.Windows.Forms.DataGridViewTextBoxColumn();
             this.btnSave = new System.Windows.Forms.Button();
             this.label4 = new System.Windows.Forms.Label();
             this.txtScanNum = new System.Windows.Forms.TextBox();
             this.btnClear = new System.Windows.Forms.Button();
-            this._dgvPallet = new System.Windows.Forms.DataGridViewTextBoxColumn();
-            this._dgvTime = new System.Windows.Forms.DataGridViewTextBoxColumn();
-            this._dgvBoxSN = new System.Windows.Forms.DataGridViewTextBoxColumn();
             ((System.ComponentModel.ISupportInitialize)(this.dataGridView1)).BeginInit();
             this.SuspendLayout();
             // 
@@ -108,6 +108,24 @@
             this.dataGridView1.Size = new System.Drawing.Size(602, 384);
             this.dataGridView1.TabIndex = 5;
             // 
+            // _dgvPallet
+            // 
+            this._dgvPallet.HeaderText = "棧板號";
+            this._dgvPallet.Name = "_dgvPallet";
+            this._dgvPallet.Width = 150;
+            // 
+            // _dgvTime
+            // 
+            this._dgvTime.HeaderText = "時間";
+            this._dgvTime.Name = "_dgvTime";
+            this._dgvTime.Width = 200;
+            // 
+            // _dgvBoxSN
+            // 
+            this._dgvBoxSN.HeaderText = "箱號";
+            this._dgvBoxSN.Name = "_dgvBoxSN";
+            this._dgvBoxSN.Width = 200;
+            // 
             // btnSave
             // 
             this.btnSave.Font = new System.Drawing.Font("新細明體", 20.25F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(136)));
@@ -146,24 +164,6 @@
             this.btnClear.Text = "清除";
             this.btnClear.UseVisualStyleBackColor = true;
             // 
-            // _dgvPallet
-            // 
-            this._dgvPallet.HeaderText = "棧板號";
-            this._dgvPallet.Name = "_dgvPallet";
-            this._dgvPallet.Width = 150;
-            // 
-            // _dgvTime
-            // 
-            this._dgvTime.HeaderText = "時間";
-            this._dgvTime.Name = "_dgvTime";
-            this._dgvTime.Width = 200;
-            // 
-            // _dgvBoxSN
-            // 
-            this._dgvBoxSN.HeaderText = "箱號";
-            this._dgvBoxSN.Name = "_dgvBoxSN";
-            this._dgvBoxSN.Width = 200;
-            // 
             // Form1
             // 
             this.AutoScaleDimensions = new System.Drawing.SizeF(6F, 12F);
@@ -181,7 +181,7 @@
             this.Controls.Add(this.label1);
             this.Icon = ((System.Drawing.Icon)(resources.GetObject("$this.Icon")));
             this.Name = "Form1";
-            this.Text = "FIA01 Pallet";
+            this.Text = "FIA01 Pallet V1.0";
             ((System.ComponentModel.ISupportInitialize)(this.dataGridView1)).EndInit();
             this.ResumeLayout(false);
             this.PerformLayout();

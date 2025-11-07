@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -21,6 +22,11 @@ namespace FIA01_Pallet
         public Form1()
         {
             InitializeComponent();
+
+            // 設定 DGV 字體
+            dataGridView1.DefaultCellStyle.Font = new Font("Microsoft JhengHei", 12F, FontStyle.Regular);
+            dataGridView1.ColumnHeadersDefaultCellStyle.Font = new Font("Microsoft JhengHei", 12F, FontStyle.Bold);
+            dataGridView1.RowTemplate.Height = 32;
 
             this.KeyPreview = true;
             this.KeyPress += Form1_KeyPress;
@@ -116,14 +122,23 @@ namespace FIA01_Pallet
                 }
 
                 // 僅箱號檢查 ±5 天
-                if (TryParseCartonDate(code, out DateTime cartonDate, out string derr))
+                if (!TryParseCartonDate(code, out DateTime cartonDate, out string derr))
                 {
-                    var days = (DateTime.Today - cartonDate.Date).TotalDays;
-                    if (Math.Abs(days) > 5)
-                    {
-                        MessageBox.Show($"箱號超過允許天數（±5 天）：{cartonDate:yyyy-MM-dd}", "Validate", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                        return;
-                    }
+                    MessageBox.Show($"箱號日期解析失敗：{derr}", "Validate", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+
+                // 檢查「加入本次箱號後」DGV 內最早/最晚日期跨度是否 <= 5 天
+                if (!WouldKeepDateSpanWithinFiveDays(cartonDate, out DateTime afterMin, out DateTime afterMax, out double spanDays))
+                {
+                    MessageBox.Show(
+                        $"箱號日期跨度超出允許範圍（{spanDays:0} 天 > 5 天）。\n" +
+                        $"最早：{afterMin:yyyy-MM-dd}，最晚：{afterMax:yyyy-MM-dd}\n" +
+                        $"將不入列。",
+                        "Validate",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                    return;
                 }
 
                 // 近 x 天報表去重
@@ -154,6 +169,49 @@ namespace FIA01_Pallet
                 _scanBuffer.Append(e.KeyChar);
         }
         #endregion
+        /// <summary>
+        /// 模擬把 newDate 加入 DGV 後，檢查最早與最晚日期的跨度是否 <= 5 天。
+        /// 若會超過，回傳 false，並帶出加入後的 newMin/newMax 與跨度天數.
+        /// </summary>
+        private bool WouldKeepDateSpanWithinFiveDays(
+            DateTime newDate,
+            out DateTime newMinDate,
+            out DateTime newMaxDate,
+            out double spanDays)
+        {
+            DateTime? minD = null, maxD = null;
+
+            foreach (DataGridViewRow row in dataGridView1.Rows)
+            {
+                if (row.IsNewRow) continue;
+
+                var label = Convert.ToString(row.Cells[2].Value)?.Trim();
+                if (string.IsNullOrEmpty(label)) continue;
+
+                if (TryParseCartonDate(label, out DateTime d, out _))
+                {
+                    if (minD == null || d.Date < minD.Value) minD = d.Date;
+                    if (maxD == null || d.Date > maxD.Value) maxD = d.Date;
+                }
+            }
+
+            // 若目前尚無任何資料，加入 newDate 後仍只有單一日期，必然合規
+            if (minD == null || maxD == null)
+            {
+                newMinDate = newDate.Date;
+                newMaxDate = newDate.Date;
+                spanDays = 0;
+                return true;
+            }
+
+            // 假設把 newDate 也加入後的最小/最大與跨度
+            newMinDate = (newDate.Date < minD.Value) ? newDate.Date : minD.Value;
+            newMaxDate = (newDate.Date > maxD.Value) ? newDate.Date : maxD.Value;
+            spanDays = (newMaxDate - newMinDate).TotalDays;
+
+            return spanDays <= 5.0;
+        }
+
 
         #region 清除
         private void btnClear_Click(object sender, EventArgs e)
