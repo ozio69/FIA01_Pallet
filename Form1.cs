@@ -62,18 +62,26 @@ namespace FIA01_Pallet
             if (e.KeyCode == Keys.Enter)
             {
                 var pallet = txtPalletSN.Text.Trim();
+
+                // 棧板序號為空：現在改為由「第一箱自動帶入棧板號」，這裡不再跳錯誤
+                if (string.IsNullOrWhiteSpace(pallet))
+                {
+                    return;
+                }
+
+                // 只有在使用者真的有手動輸入棧板號時，才檢查格式
                 if (!ValidateCartonOrPalletSN(pallet, out string err))
                 {
-                    MessageBox.Show($"棧板序號格式錯誤：{err}", "Validate", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MessageBox.Show($"棧板序號格式錯誤：{err}", "Validate",
+                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     txtPalletSN.Focus();
                     txtPalletSN.SelectAll();
                     return;
                 }
 
-                // 僅驗證格式（不做日期限制），且：鎖定棧板欄位、清空掃碼緩衝、把焦點固定在 DGV 等待箱號
-                SetPalletLocked(true);        // 鎖定棧板號欄位
+                SetPalletLocked(true);        // 鎖定棧板欄位
                 _scanBuffer.Clear();
-                dataGridView1.Focus();        // 焦點固定在 DGV（之後掃碼都由 KeyPreview 截取）
+                dataGridView1.Focus();        // 等待後續箱號掃描
                 e.Handled = true;
             }
         }
@@ -94,17 +102,24 @@ namespace FIA01_Pallet
                 _scanBuffer.Clear();
                 if (string.IsNullOrWhiteSpace(code)) return;
 
-                var pallet = txtPalletSN.Text.Trim();
-                if (!ValidateCartonOrPalletSN(pallet, out string perr))
-                {
-                    MessageBox.Show($"請先輸入正確棧板序號：{perr}", "Validate", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    txtPalletSN.Focus();
-                    txtPalletSN.SelectAll();
-                    return;
-                }
+                // 先讀出目前棧板號文字（可能為空字串）
+                string pallet = txtPalletSN.Text.Trim();
 
-                if (code.Equals(pallet, StringComparison.OrdinalIgnoreCase))
-                    return;
+                // 若使用者有手動輸入棧板號，則檢查其格式；但不再強制要求一定要先輸入
+                if (!string.IsNullOrWhiteSpace(pallet))
+                {
+                    if (!ValidateCartonOrPalletSN(pallet, out string perr))
+                    {
+                        MessageBox.Show($"棧板序號格式錯誤：{perr}", "Validate", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        txtPalletSN.Focus();
+                        txtPalletSN.SelectAll();
+                        return;
+                    }
+
+                    // 若掃到的碼與棧板號相同，直接忽略
+                    if (code.Equals(pallet, StringComparison.OrdinalIgnoreCase))
+                        return;
+                }
 
                 // 除顫抖（僅針對最近一次入列的相同碼）
                 if (!string.IsNullOrEmpty(_lastAcceptedCode) &&
@@ -114,11 +129,19 @@ namespace FIA01_Pallet
                     return;
                 }
 
-                // 格式驗證（箱號）
+                // 格式驗證（作為箱號使用）
                 if (!ValidateCartonOrPalletSN(code, out string cerr))
                 {
                     MessageBox.Show($"箱號格式錯誤：{cerr}", "Validate", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
+                }
+
+                // 如果目前棧板號尚未設定，第一個合法箱號直接當作棧板號
+                if (string.IsNullOrWhiteSpace(pallet))
+                {
+                    txtPalletSN.Text = code;
+                    SetPalletLocked(true);
+                    pallet = code;
                 }
 
                 // 僅箱號檢查 ±5 天
@@ -169,6 +192,7 @@ namespace FIA01_Pallet
                 _scanBuffer.Append(e.KeyChar);
         }
         #endregion
+
         /// <summary>
         /// 模擬把 newDate 加入 DGV 後，檢查最早與最晚日期的跨度是否 <= 5 天。
         /// 若會超過，回傳 false，並帶出加入後的 newMin/newMax 與跨度天數.
@@ -212,7 +236,6 @@ namespace FIA01_Pallet
             return spanDays <= 5.0;
         }
 
-
         #region 清除
         private void btnClear_Click(object sender, EventArgs e)
         {
@@ -229,7 +252,7 @@ namespace FIA01_Pallet
             _lastAcceptedCode = null;
             _lastAcceptedAt = DateTime.MinValue;
 
-            SetPalletLocked(false);   // 解除鎖定
+            SetPalletLocked(true);   // 保持鎖定
             txtPalletSN.Focus();
         }
         #endregion
@@ -275,12 +298,14 @@ namespace FIA01_Pallet
             }
         }
         #endregion
+
         // 鎖定/解鎖 棧板序號輸入欄
         private void SetPalletLocked(bool locked)
         {
             txtPalletSN.ReadOnly = locked;    // 鎖定內容
-            txtPalletSN.TabStop = !locked;   // 鎖定時不參與 Tab order                                             
+            txtPalletSN.TabStop = !locked;   
         }
+
         #region 規則驗證與日期解析
         private bool ValidateCartonOrPalletSN(string sn, out string error)
         {

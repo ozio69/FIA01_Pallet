@@ -82,6 +82,7 @@
             this.txtPalletSN.Font = new System.Drawing.Font("新細明體", 15.75F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(136)));
             this.txtPalletSN.Location = new System.Drawing.Point(142, 72);
             this.txtPalletSN.Name = "txtPalletSN";
+            this.txtPalletSN.ReadOnly = true;
             this.txtPalletSN.Size = new System.Drawing.Size(214, 33);
             this.txtPalletSN.TabIndex = 3;
             // 
@@ -181,7 +182,7 @@
             this.Controls.Add(this.label1);
             this.Icon = ((System.Drawing.Icon)(resources.GetObject("$this.Icon")));
             this.Name = "Form1";
-            this.Text = "FIA01 Pallet V1.0";
+            this.Text = "FIA01 Pallet V1.1";
             ((System.ComponentModel.ISupportInitialize)(this.dataGridView1)).EndInit();
             this.ResumeLayout(false);
             this.PerformLayout();
