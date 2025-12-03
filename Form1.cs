@@ -41,7 +41,6 @@ namespace FIA01_Pallet
 
             dataGridView1.ReadOnly = true;
             dataGridView1.AllowUserToAddRows = false;
-            dataGridView1.EditMode = DataGridViewEditMode.EditProgrammatically;
             dataGridView1.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
             dataGridView1.MultiSelect = false;
 
@@ -144,23 +143,10 @@ namespace FIA01_Pallet
                     pallet = code;
                 }
 
-                // 僅箱號檢查 ±5 天
-                if (!TryParseCartonDate(code, out DateTime cartonDate, out string derr))
+                // 箱號日期解析：僅用於「日期有效性」驗證（已取消 ±5 天跨度限制）
+                if (!TryParseCartonDate(code, out _, out string derr))
                 {
                     MessageBox.Show($"箱號日期解析失敗：{derr}", "Validate", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    return;
-                }
-
-                // 檢查「加入本次箱號後」DGV 內最早/最晚日期跨度是否 <= 5 天
-                if (!WouldKeepDateSpanWithinFiveDays(cartonDate, out DateTime afterMin, out DateTime afterMax, out double spanDays))
-                {
-                    MessageBox.Show(
-                        $"箱號日期跨度超出允許範圍（{spanDays:0} 天 > 5 天）。\n" +
-                        $"最早：{afterMin:yyyy-MM-dd}，最晚：{afterMax:yyyy-MM-dd}\n" +
-                        $"將不入列。",
-                        "Validate",
-                        MessageBoxButtons.OK,
-                        MessageBoxIcon.Warning);
                     return;
                 }
 
@@ -192,49 +178,6 @@ namespace FIA01_Pallet
                 _scanBuffer.Append(e.KeyChar);
         }
         #endregion
-
-        /// <summary>
-        /// 模擬把 newDate 加入 DGV 後，檢查最早與最晚日期的跨度是否 <= 5 天。
-        /// 若會超過，回傳 false，並帶出加入後的 newMin/newMax 與跨度天數.
-        /// </summary>
-        private bool WouldKeepDateSpanWithinFiveDays(
-            DateTime newDate,
-            out DateTime newMinDate,
-            out DateTime newMaxDate,
-            out double spanDays)
-        {
-            DateTime? minD = null, maxD = null;
-
-            foreach (DataGridViewRow row in dataGridView1.Rows)
-            {
-                if (row.IsNewRow) continue;
-
-                var label = Convert.ToString(row.Cells[2].Value)?.Trim();
-                if (string.IsNullOrEmpty(label)) continue;
-
-                if (TryParseCartonDate(label, out DateTime d, out _))
-                {
-                    if (minD == null || d.Date < minD.Value) minD = d.Date;
-                    if (maxD == null || d.Date > maxD.Value) maxD = d.Date;
-                }
-            }
-
-            // 若目前尚無任何資料，加入 newDate 後仍只有單一日期，必然合規
-            if (minD == null || maxD == null)
-            {
-                newMinDate = newDate.Date;
-                newMaxDate = newDate.Date;
-                spanDays = 0;
-                return true;
-            }
-
-            // 假設把 newDate 也加入後的最小/最大與跨度
-            newMinDate = (newDate.Date < minD.Value) ? newDate.Date : minD.Value;
-            newMaxDate = (newDate.Date > maxD.Value) ? newDate.Date : maxD.Value;
-            spanDays = (newMaxDate - newMinDate).TotalDays;
-
-            return spanDays <= 5.0;
-        }
 
         #region 清除
         private void btnClear_Click(object sender, EventArgs e)
@@ -303,7 +246,7 @@ namespace FIA01_Pallet
         private void SetPalletLocked(bool locked)
         {
             txtPalletSN.ReadOnly = locked;    // 鎖定內容
-            txtPalletSN.TabStop = !locked;   
+            txtPalletSN.TabStop = !locked;
         }
 
         #region 規則驗證與日期解析
